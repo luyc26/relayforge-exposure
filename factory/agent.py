@@ -15,7 +15,7 @@ async def main() -> None:
     project = Path(__file__).resolve().parents[1]
     result = Path(os.environ["DF_RESULT"]).resolve()
     mandate = (project / "mandates" / f"{seat}.md").read_text(encoding="utf-8")
-    model = os.environ.get("DF_MODEL", "deepseek-v4.1-flash-free")
+    model = os.environ.get("DF_MODEL", "iceman-free")
 
     configure_logging()
     adapter = OpencodeAdapter(
