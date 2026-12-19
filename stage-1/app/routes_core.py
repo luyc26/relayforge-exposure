@@ -203,16 +203,17 @@ def _validate_tokens(body):
     if not isinstance(body["token"], str) or not body["token"]: return False
     day=body["day"]
     if not isinstance(day,int) or isinstance(day,bool) or day<0: return False
-    # §5: body names exactly one of `role`, `feed` or `scanner`, and `team_id`; anything else 422.
-    # Example: {"team_id":"t1","token":"...","day":12} (team target). Also accept explicit role forms.
+    # exactly one of role, feed or scanner, and team_id
+    # Accept forms: {"team_id":...,"token":...,"day":...} OR {"role":"feed"|"scanner","token":...,"day":...}
     keys = set(body.keys())
     if keys == {"team_id","token","day"}:
         return is_id(body["team_id"])
     if keys == {"role","token","day"}:
         return isinstance(body["role"], str) and body["role"] in ("feed","scanner")
     if keys == {"team_id","token","day","role"}:
-        # explicit team role only
+        # allow role==team
         return is_id(body["team_id"]) and body.get("role") == "team"
+    # also accept {"feed":true,...} unlikely; be strict
     return False
 
 
