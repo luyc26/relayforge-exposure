@@ -54,7 +54,7 @@ async def auth_and_body_middleware(request: Request, call_next):
         request.state.body_parse_error = False
         request.state.parsed_body = None
 
-    if path == "/health" or path.startswith("/_test/"):
+    if path == "/health" or path.startswith("/_test/") or path == "/dashboard":
         request.state.caller = None
         return await call_next(request)
 
