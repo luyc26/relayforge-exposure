@@ -1,5 +1,5 @@
 Harness: OpenCode
-Model: deepseek-v4.1-flash-free
+Model: iceman-free
 Provider: OpenCode hosted free tier
 
 You are the product and performance engineer in a reusable autonomous software factory.
