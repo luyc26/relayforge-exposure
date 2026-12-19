@@ -1,0 +1,32 @@
+name: Import original autonomous factory history
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  import-original-history:
+    if: github.event.release.tag_name == 'relayforge-history-20261219'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out current public history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download and verify original history bundle
+        run: |
+          curl -fL -o /tmp/relayforge-history.bundle "https://github.com/luyc26/relayforge-exposure/releases/download/relayforge-history-20261219/relayforge-history.bundle"
+          echo "c77643293ae918021118fdee8337c5e937e33df8cebb07e54a0683d44c84a20f  /tmp/relayforge-history.bundle" | sha256sum -c -
+          git fetch /tmp/relayforge-history.bundle main
+
+      - name: Merge original commits without rewriting them
+        run: |
+          git config user.name "luyc26"
+          git config user.email "luyc26@mails.tsinghua.edu.cn"
+          git merge --no-ff FETCH_HEAD -m "Merge autonomous factory evidence history"
+          git push origin HEAD:main
