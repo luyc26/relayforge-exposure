@@ -8,10 +8,10 @@ RelayForge is a reusable autonomous software factory, not a collection of challe
 
 | Seat | Harness | Model | Ownership |
 |---|---|---|---|
-| Delivery Manager | OpenCode | `deepseek-v4.1-flash-free` | Sequencing, roster, complete handoffs, integration decisions, final evidence |
-| Systems Engineer | OpenCode | `deepseek-v4.1-flash-free` | Core implementation, correctness, persistence, concurrency, internal interfaces |
-| Product Engineer | OpenCode | `deepseek-v4.1-flash-free` | User experience, presentation, responsiveness, and delegated optimization |
-| Quality Engineer | OpenCode | `deepseek-v4.1-flash-free` | Independent requirement-coverage review, clean validation, evidenced acceptance or rejection |
+| Delivery Manager | OpenCode | `iceman-free` | Sequencing, roster, complete handoffs, integration decisions, final evidence |
+| Systems Engineer | OpenCode | `iceman-free` | Core implementation, correctness, persistence, concurrency, internal interfaces |
+| Product Engineer | OpenCode | `iceman-free` | User experience, presentation, responsiveness, and delegated optimization |
+| Quality Engineer | OpenCode | `iceman-free` | Independent requirement-coverage review, clean validation, evidenced acceptance or rejection |
 
 All four seats currently use the OpenCode hosted free tier. The model and provider are declared in every mandate and can be replaced without changing the workflow. During development, model spend has been **USD 0** because only free endpoints have been used. Final-run usage and elapsed time are read from `usage.json`, the BAND activity record, and `room.json`; no unmeasured savings claim is made.
 
