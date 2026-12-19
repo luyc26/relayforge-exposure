@@ -207,7 +207,7 @@ def _validate_tokens(body):
     if keys == {"team_id","token","day"}:
         return is_id(body["team_id"])
     if keys == {"role","token","day"}:
-        return isinstance(body["role"], str) and body["role"] in ("feed","scanner","ops")
+        return isinstance(body["role"], str) and body["role"] in ("feed","scanner")
     if keys == {"team_id","token","day","role"}:
         # allow role==team
         return is_id(body["team_id"]) and body.get("role") == "team"

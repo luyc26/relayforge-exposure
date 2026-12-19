@@ -731,7 +731,7 @@ class Store:
                 # determine target
                 if "team_id" in body:
                     target = ("team", body["team_id"])
-                elif "role" in body and body.get("role") in ("feed","scanner","ops"):
+                elif "role" in body and body.get("role") in ("feed","scanner"):
                     target = ("role", body["role"])
                 else:
                     resp = (422, err("validation_failed", "invalid token target"))
