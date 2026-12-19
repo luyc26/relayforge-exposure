@@ -1,15 +1,16 @@
 name: Import original autonomous factory history
 
 on:
-  release:
-    types: [published]
+  push:
+    branches: [main]
+    paths: [relayforge-history.bundle]
 
 permissions:
   contents: write
 
 jobs:
   import-original-history:
-    if: github.event.release.tag_name == 'relayforge-history-20261219'
+    if: contains(github.event.head_commit.added, 'relayforge-history.bundle')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -18,12 +19,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Download, verify, and unpack original history
+      - name: Verify and fetch original history
         run: |
-          curl -fL -o /tmp/relayforge-history.zip "https://github.com/luyc26/relayforge-exposure/releases/download/relayforge-history-20261219/relayforge-history.zip"
-          echo "7503bc547fb386a8ab2d306ad70594a319ae54d19e54e82024974c15a403c581  /tmp/relayforge-history.zip" | sha256sum -c -
-          unzip -q -o /tmp/relayforge-history.zip -d /tmp/relayforge-unpack
-          git fetch /tmp/relayforge-unpack/relayforge-history.bundle main
+          echo "c77643293ae918021118fdee8337c5e937e33df8cebb07e54a0683d44c84a20f  relayforge-history.bundle" | sha256sum -c -
+          git fetch ./relayforge-history.bundle main
 
       - name: Merge original commits without rewriting them
         run: |
