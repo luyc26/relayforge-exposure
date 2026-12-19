@@ -12,6 +12,14 @@ from .routes_product import router as product_router
 from .store import Store
 
 app = FastAPI()
+# compatibility for mixed fastapi/starlette versions in local validation env
+try:
+    app.max_body_size
+except Exception:
+    try:
+        app.max_body_size = None
+    except Exception:
+        pass
 _default_state = os.environ.get("STATE_PATH") or os.environ.get("EXPOSURE_DB") or "/data/state.db"
 app.state.store = Store(_default_state)
 
