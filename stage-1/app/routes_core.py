@@ -4,7 +4,7 @@ import json
 from typing import Any, Dict
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from .errors import error_response
 from .store import Store
@@ -91,6 +91,8 @@ async def reset(request: Request):
             return error_response(422, "validation_failed", "invalid token")
         seen_tokens.add(tok)
     status, resp = store.reset({"teams":norm_teams,"deployments":norm_deps,"feed_token":feed_token,"scanner_token":scanner_token,"ops_token":ops_token})
+    if status == 204:
+        return Response(status_code=204)
     return JSONResponse(status_code=status, content=resp)
 
 
@@ -106,7 +108,7 @@ async def import_state(request: Request):
     if e: return e
     status, resp = store.import_state(body)
     if status == 204:
-        return JSONResponse(status_code=204, content=None)
+        return Response(status_code=204)
     return JSONResponse(status_code=status, content=resp)
 
 
