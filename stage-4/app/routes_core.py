@@ -365,8 +365,11 @@ async def get_summary(request: Request, as_of: int | None = None, known: int | N
     # basic type validation; store enforces bounds/order semantics
     if as_of is not None and (not isinstance(as_of, int) or isinstance(as_of, bool) or as_of < 0):
         return error_response(422, "validation_failed", "validation failed")
-    if known is not None and (not isinstance(known, int) or isinstance(known, bool) or known < 0):
-        return error_response(422, "validation_failed", "validation failed")
+    if known is not None:
+        if as_of is None:
+            return error_response(422, "validation_failed", "validation failed")
+        if not isinstance(known, int) or isinstance(known, bool) or known < 0:
+            return error_response(422, "validation_failed", "validation failed")
     status, resp = get_store(request).get_summary(caller, as_of=as_of, known=known)
     return JSONResponse(status_code=status, content=resp)
 

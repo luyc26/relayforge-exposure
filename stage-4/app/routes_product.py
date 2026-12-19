@@ -160,10 +160,14 @@ async def get_exposures(request: Request, deployment_id: Optional[str] = None, e
         a, b = after.split("/", 1)
         if not is_id(a) or not is_id(b):
             return _err(422, "validation_failed", "validation failed")
+    # as_of checked before known; known checked after as_of (spec). limit/after already checked.
     if as_of is not None and (not isinstance(as_of, int) or isinstance(as_of, bool) or as_of < 0):
         return _err(422, "validation_failed", "validation failed")
-    if known is not None and (not isinstance(known, int) or isinstance(known, bool) or known < 0):
-        return _err(422, "validation_failed", "validation failed")
+    if known is not None:
+        if as_of is None:
+            return _err(422, "validation_failed", "validation failed")
+        if not isinstance(known, int) or isinstance(known, bool) or known < 0:
+            return _err(422, "validation_failed", "validation failed")
     status, resp = store.get_exposures(caller, deployment_id=deployment_id, ecosystem=ecosystem, limit=limit, after=after, as_of=as_of, known=known)
     return JSONResponse(status_code=status, content=resp)
 
@@ -211,6 +215,30 @@ async def post_freeze(request: Request):
     key, ke = _require_idem(request)
     if ke: return ke
     status, resp = store.create_freeze(caller, key, str(request.url.path), body)
+    return JSONResponse(status_code=status, content=resp)
+
+
+@router.post('/acceptances')
+async def post_acceptance(request: Request):
+    store = request.app.state.store
+    caller, e = _auth_role(request, {"team","ops"})
+    if e: return e
+    body = getattr(request.state, "parsed_body", None)
+    if getattr(request.state, "body_parse_error", False) or body is None:
+        return _err(422, "validation_failed", "invalid json")
+    if not isinstance(body, dict) or set(body.keys()) != {"deployment_id","advisory_id","until","day"}:
+        return _err(422, "validation_failed", "validation failed")
+    if not is_id(body.get("deployment_id")) or not is_id(body.get("advisory_id")):
+        return _err(422, "validation_failed", "validation failed")
+    day = body.get("day")
+    until = body.get("until")
+    if not isinstance(day,int) or isinstance(day,bool) or day < 0:
+        return _err(422, "validation_failed", "validation failed")
+    if not isinstance(until,int) or isinstance(until,bool) or until < day:
+        return _err(422, "validation_failed", "validation failed")
+    key, ke = _require_idem(request)
+    if ke: return ke
+    status, resp = store.create_acceptance(caller, key, str(request.url.path), body)
     return JSONResponse(status_code=status, content=resp)
 
 
