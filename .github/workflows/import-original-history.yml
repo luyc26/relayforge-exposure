@@ -18,11 +18,12 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Download and verify original history bundle
+      - name: Download, verify, and unpack original history
         run: |
-          curl -fL -o /tmp/relayforge-history.bundle "https://github.com/luyc26/relayforge-exposure/releases/download/relayforge-history-20261219/relayforge-history.zip"
-          echo "c77643293ae918021118fdee8337c5e937e33df8cebb07e54a0683d44c84a20f  /tmp/relayforge-history.bundle" | sha256sum -c -
-          git fetch /tmp/relayforge-history.bundle main
+          curl -fL -o /tmp/relayforge-history.zip "https://github.com/luyc26/relayforge-exposure/releases/download/relayforge-history-20261219/relayforge-history.zip"
+          echo "7503bc547fb386a8ab2d306ad70594a319ae54d19e54e82024974c15a403c581  /tmp/relayforge-history.zip" | sha256sum -c -
+          unzip -q -o /tmp/relayforge-history.zip -d /tmp/relayforge-unpack
+          git fetch /tmp/relayforge-unpack/relayforge-history.bundle main
 
       - name: Merge original commits without rewriting them
         run: |
