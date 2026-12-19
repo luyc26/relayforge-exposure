@@ -14,7 +14,7 @@ from .store import Store
 from .util import is_id, parse_version, is_pkg
 
 app = FastAPI()
-_default_state = os.environ.get("STATE_PATH", "/data/state.json")
+_default_state = os.environ.get("STATE_PATH") or os.environ.get("EXPOSURE_DB") or "/data/state.db"
 app.state.store = Store(_default_state)
 
 app.include_router(core_router)
