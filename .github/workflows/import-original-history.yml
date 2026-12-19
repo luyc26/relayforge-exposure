@@ -20,7 +20,7 @@ jobs:
 
       - name: Download and verify original history bundle
         run: |
-          curl -fL -o /tmp/relayforge-history.bundle "https://github.com/luyc26/relayforge-exposure/releases/download/relayforge-history-20261219/relayforge-history.bundle"
+          curl -fL -o /tmp/relayforge-history.bundle "https://github.com/luyc26/relayforge-exposure/releases/download/relayforge-history-20261219/relayforge-history.zip"
           echo "c77643293ae918021118fdee8337c5e937e33df8cebb07e54a0683d44c84a20f  /tmp/relayforge-history.bundle" | sha256sum -c -
           git fetch /tmp/relayforge-history.bundle main
 
