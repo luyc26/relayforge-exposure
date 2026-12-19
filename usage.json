@@ -1,0 +1,18 @@
+{
+  "workspace": "/home/yclu/workspace/projects/dark-factory-final",
+  "sessions": 4,
+  "models": {
+    "iceman-free": {
+      "input": 4583119,
+      "cache_write": 0,
+      "cache_read": 243842560,
+      "output": 1008319,
+      "reasoning": 518489,
+      "cost_usd": 0.0,
+      "first": "2026-12-19T10:51:00.779000Z",
+      "last": "2026-12-19T15:16:09.134000Z",
+      "sessions": 4
+    }
+  },
+  "since": "2026-12-19T10:50:59Z"
+}
