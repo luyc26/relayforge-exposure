@@ -324,21 +324,21 @@ class Store:
         return json.loads(row["packages_json"]), row["last_scan_day"]
 
     def _effective_deployment(self, cconn, deployment_id: str, day: Optional[int]=None):
-        # apply latest change with change.day <= day (or latest overall if day None?) For record/plan use day context.
+        # Apply changes in order up to day (or all). Each change overrides only fields it specifies.
         d = cconn.execute("SELECT * FROM deployments WHERE deployment_id=?", (deployment_id,)).fetchone()
         if not d:
             return None
         crit = d["criticality"]
         windows = json.loads(d["windows"])
         if day is not None:
-            rows = cconn.execute("SELECT criticality, windows_json, day FROM changes WHERE deployment_id=? AND day<=? ORDER BY seq DESC LIMIT 1", (deployment_id, day)).fetchone()
+            rows = cconn.execute("SELECT criticality, windows_json FROM changes WHERE deployment_id=? AND day<=? ORDER BY seq ASC", (deployment_id, day)).fetchall()
         else:
-            rows = cconn.execute("SELECT criticality, windows_json, day FROM changes WHERE deployment_id=? ORDER BY seq DESC LIMIT 1", (deployment_id,)).fetchone()
-        if rows:
-            if rows["criticality"] is not None:
-                crit = rows["criticality"]
-            if rows["windows_json"] is not None:
-                windows = json.loads(rows["windows_json"])
+            rows = cconn.execute("SELECT criticality, windows_json FROM changes WHERE deployment_id=? ORDER BY seq ASC", (deployment_id,)).fetchall()
+        for row in rows:
+            if row["criticality"] is not None:
+                crit = row["criticality"]
+            if row["windows_json"] is not None:
+                windows = json.loads(row["windows_json"])
         return {"deployment_id": d["deployment_id"], "team_id": d["team_id"], "criticality": crit, "windows": windows}
 
     # --- endpoints owned by systems (implemented by systems engineer) ---
