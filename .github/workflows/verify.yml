@@ -1,0 +1,66 @@
+name: Verify submission
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: Stage to verify, or all
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - "1"
+          - "2"
+          - "3"
+          - "4"
+
+jobs:
+  official-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Check out submission
+        uses: actions/checkout@v4
+        with:
+          path: result
+
+      - name: Check out official kickoff
+        uses: actions/checkout@v4
+        with:
+          repository: band-ai/starfield-buildathon-2026
+          path: kickoff
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: kickoff/harness/requirements.txt
+
+      - name: Install official harness
+        working-directory: kickoff
+        run: |
+          python -m pip install -r harness/requirements.txt
+          python -m playwright install --with-deps chromium
+
+      - name: Run offline gates
+        working-directory: kickoff
+        run: python -m harness check ../result --track exposure
+
+      - name: Run clean isolated checks
+        working-directory: kickoff
+        run: |
+          if [ "${{ inputs.stage }}" = "all" ]; then
+            python -m harness run --track exposure --repo ../result --all --mode isolated --out ../verification-results
+          else
+            python -m harness run --track exposure --repo ../result --stage "${{ inputs.stage }}" --mode isolated --out ../verification-results
+          fi
+
+      - name: Upload verification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verification-stage-${{ inputs.stage }}
+          path: verification-results
+          if-no-files-found: warn
