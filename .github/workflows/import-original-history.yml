@@ -10,7 +10,6 @@ permissions:
 
 jobs:
   import-original-history:
-    if: contains(github.event.head_commit.added, 'relayforge-history.bundle')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
