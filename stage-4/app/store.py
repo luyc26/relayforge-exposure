@@ -885,6 +885,12 @@ class Store:
 
     def _exposure_view(self, cconn, eval_day: int, cutoff_seq: Optional[int]=None, deployment_id=None, ecosystem=None, caller=None, after=None, limit=100):
         # gather deployments
+        if deployment_id is not None:
+            dep = cconn.execute("SELECT * FROM deployments WHERE deployment_id=?", (deployment_id,)).fetchone()
+            if not dep:
+                return 404, err("not_found", "not found")
+            if caller and caller.get("kind") == "team" and dep["team_id"] != caller.get("team_id"):
+                return 404, err("not_found", "not found")
         dep_rows = cconn.execute("SELECT * FROM deployments ORDER BY deployment_id").fetchall()
         adv_rows = cconn.execute("SELECT * FROM advisories ORDER BY advisory_id").fetchall()
         # precompute advisory states
