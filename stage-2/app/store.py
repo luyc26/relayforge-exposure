@@ -436,24 +436,20 @@ class Store:
                 if not dep:
                     c.execute("ROLLBACK")
                     return 404, err("not_found", "not found")
-                # unknown_release check (ecosystem+package+version)
+                # normalize packages (ecosystem defaults to plain)
+                pkgs = []
                 for p in body["packages"]:
-                    eco = p.get("ecosystem","plain")
+                    pkgs.append({"ecosystem": p.get("ecosystem","plain"), "package": p["package"], "version": p["version"]})
+                # unknown_release check (ecosystem+package+same version)
+                for p in pkgs:
+                    eco = p["ecosystem"]
                     row = c.execute("SELECT version FROM releases WHERE ecosystem=? AND package=?", (eco, p["package"])).fetchall()
-                    found = False
-                    for rr in row:
-                        if same_version(eco, rr["version"], p["version"]):
-                            found = True
-                            break
+                    found = any(same_version(eco, rr["version"], p["version"]) for rr in row)
                     if not found:
                         resp = (409, err("unknown_release", "unknown release"))
                         self.store_idempotency(c, caller, key, path, body, resp[0], resp[1])
                         c.execute("COMMIT")
                         return resp
-                pkgs = []
-                for p in body["packages"]:
-                    pp={"ecosystem": p.get("ecosystem","plain"), "package": p["package"], "version": p["version"]}
-                    pkgs.append(pp)
                 pkgs = sorted(pkgs, key=lambda x: (x["ecosystem"], x["package"]))
                 c.execute("INSERT INTO scans(deployment_id,day,packages_json) VALUES(?,?,?)", (deployment_id, day, json.dumps(pkgs)))
                 c.execute("INSERT OR REPLACE INTO deployment_state(deployment_id,packages_json,last_scan_day) VALUES(?,?,?)",
