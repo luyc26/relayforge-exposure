@@ -32,7 +32,6 @@ class Store:
         with self.lock:
             c = self._conn()
             try:
-                c.execute("BEGIN IMMEDIATE")
                 c.executescript('''
                 CREATE TABLE IF NOT EXISTS meta (
                     k TEXT PRIMARY KEY,
@@ -108,12 +107,11 @@ class Store:
                     response_json TEXT NOT NULL,
                     PRIMARY KEY(caller, idem_key)
                 );
+                CREATE TABLE IF NOT EXISTS seen_tokens (
+                    token TEXT PRIMARY KEY
+                );
                 ''')
                 c.execute("INSERT OR IGNORE INTO meta(k,v) VALUES('highest_day','0')")
-                c.execute("COMMIT")
-            except Exception:
-                c.execute("ROLLBACK")
-                raise
             finally:
                 c.close()
 
@@ -163,11 +161,13 @@ class Store:
             c = self._conn()
             try:
                 c.execute("BEGIN IMMEDIATE")
-                c.executescript('''
-                DELETE FROM teams; DELETE FROM deployments; DELETE FROM tokens; DELETE FROM releases;
-                DELETE FROM advisories; DELETE FROM scans; DELETE FROM deployment_state; DELETE FROM changes;
-                DELETE FROM plans; DELETE FROM exposures; DELETE FROM idempotency; DELETE FROM meta;
-                ''')
+                for stmt in [
+                    "DELETE FROM teams","DELETE FROM deployments","DELETE FROM tokens","DELETE FROM releases",
+                    "DELETE FROM advisories","DELETE FROM scans","DELETE FROM deployment_state","DELETE FROM changes",
+                    "DELETE FROM plans","DELETE FROM exposures","DELETE FROM idempotency","DELETE FROM meta",
+                    "DELETE FROM seen_tokens"
+                ]:
+                    c.execute(stmt)
                 c.execute("INSERT INTO meta(k,v) VALUES('highest_day','0')")
                 for t in body["teams"]:
                     c.execute("INSERT INTO teams(team_id, token) VALUES(?,?)", (t["team_id"], t["token"]))
@@ -179,6 +179,8 @@ class Store:
                 c.execute("INSERT INTO tokens(role,token) VALUES('feed',?)", (body["feed_token"],))
                 c.execute("INSERT INTO tokens(role,token) VALUES('scanner',?)", (body["scanner_token"],))
                 c.execute("INSERT INTO tokens(role,token) VALUES('ops',?)", (body["ops_token"],))
+                for tok in [body["feed_token"], body["scanner_token"], body["ops_token"]] + [t["token"] for t in body["teams"]]:
+                    c.execute("INSERT OR IGNORE INTO seen_tokens(token) VALUES(?)", (tok,))
                 c.execute("COMMIT")
                 return 204, None
             except Exception:
@@ -207,6 +209,7 @@ class Store:
                     "plans": q("SELECT day,slots,upgrades_json FROM plans ORDER BY day"),
                     "exposures": q("SELECT deployment_id,advisory_id,package,version,opened_day,fix_by,closed_day FROM exposures ORDER BY deployment_id,advisory_id,opened_day"),
                     "idempotency": q("SELECT caller,idem_key,path,body_hash,status,response_json FROM idempotency ORDER BY caller,idem_key"),
+                    "seen_tokens": q("SELECT token FROM seen_tokens ORDER BY token"),
                 }
                 return state
             finally:
@@ -215,18 +218,24 @@ class Store:
     def import_state(self, doc: Any) -> Tuple[int, Any]:
         if not isinstance(doc, dict) or doc.get("format") != "exposure-stage1-v1":
             return 422, err("validation_failed", "invalid import document")
-        required = {"format","meta","teams","deployments","tokens","releases","advisories","scans","deployment_state","changes","plans","exposures","idempotency"}
-        if set(doc.keys()) != required:
-            return 422, err("validation_failed", "invalid import document")
+        required = {"format","meta","teams","deployments","tokens","releases","advisories","scans","deployment_state","changes","plans","exposures","idempotency","seen_tokens"}
+        # allow older docs without seen_tokens
+        if not required.issubset(set(doc.keys())):
+            # try legacy
+            req2 = set(required) - {"seen_tokens"}
+            if not req2.issubset(set(doc.keys())):
+                return 422, err("validation_failed", "invalid import document")
         with self.lock:
             c = self._conn()
             try:
                 c.execute("BEGIN IMMEDIATE")
-                c.executescript('''
-                DELETE FROM teams; DELETE FROM deployments; DELETE FROM tokens; DELETE FROM releases;
-                DELETE FROM advisories; DELETE FROM scans; DELETE FROM deployment_state; DELETE FROM changes;
-                DELETE FROM plans; DELETE FROM exposures; DELETE FROM idempotency; DELETE FROM meta;
-                ''')
+                for stmt in [
+                    "DELETE FROM teams","DELETE FROM deployments","DELETE FROM tokens","DELETE FROM releases",
+                    "DELETE FROM advisories","DELETE FROM scans","DELETE FROM deployment_state","DELETE FROM changes",
+                    "DELETE FROM plans","DELETE FROM exposures","DELETE FROM idempotency","DELETE FROM meta",
+                    "DELETE FROM seen_tokens"
+                ]:
+                    c.execute(stmt)
                 for r in doc["meta"]:
                     c.execute("INSERT INTO meta(k,v) VALUES(?,?)", (r["k"], str(r["v"])))
                 for r in doc["teams"]:
@@ -257,6 +266,14 @@ class Store:
                 for r in doc["idempotency"]:
                     c.execute("INSERT INTO idempotency(caller,idem_key,path,body_hash,status,response_json) VALUES(?,?,?,?,?,?)",
                               (r["caller"], r["idem_key"], r["path"], r["body_hash"], r["status"], r["response_json"]))
+                for r in doc.get("seen_tokens", []):
+                    tok = r["token"] if isinstance(r, dict) else r
+                    c.execute("INSERT OR IGNORE INTO seen_tokens(token) VALUES(?)", (tok,))
+                # ensure seen_tokens contains current tokens
+                for r in c.execute("SELECT token FROM teams").fetchall():
+                    c.execute("INSERT OR IGNORE INTO seen_tokens(token) VALUES(?)", (r["token"],))
+                for r in c.execute("SELECT token FROM tokens").fetchall():
+                    c.execute("INSERT OR IGNORE INTO seen_tokens(token) VALUES(?)", (r["token"],))
                 # ensure highest_day exists
                 row = c.execute("SELECT v FROM meta WHERE k='highest_day'").fetchone()
                 if not row:
@@ -324,27 +341,7 @@ class Store:
                 windows = json.loads(rows["windows_json"])
         return {"deployment_id": d["deployment_id"], "team_id": d["team_id"], "criticality": crit, "windows": windows}
 
-    # --- endpoints owned by systems (stubs to be filled/overridden) ---
-    def create_release(self, caller, key, path, body):
-        return 501, err("not_implemented", "systems engineer to implement")
-
-    def create_advisory(self, caller, key, path, body):
-        return 501, err("not_implemented", "systems engineer to implement")
-
-    def mark_exploited(self, caller, key, path, advisory_id, body):
-        return 501, err("not_implemented", "systems engineer to implement")
-
-    def get_advisory(self, caller, advisory_id):
-        return 501, err("not_implemented", "systems engineer to implement")
-
-    def post_tokens(self, caller, key, path, body):
-        return 501, err("not_implemented", "systems engineer to implement")
-
-    def create_plan(self, caller, key, path, body):
-        return 501, err("not_implemented", "systems engineer to implement")
-
-    def get_summary(self, caller):
-        return 501, err("not_implemented", "systems engineer to implement")
+    # --- endpoints owned by systems (implemented by systems engineer) ---
 
     # --- endpoints owned by product (implemented minimally here, can be moved) ---
     def _stale_check_needed(self, body: Any) -> Optional[int]:
@@ -375,7 +372,6 @@ class Store:
                 # state checks
                 dep = c.execute("SELECT * FROM deployments WHERE deployment_id=?", (deployment_id,)).fetchone()
                 if not dep:
-                    # should have been 404 earlier; but safe
                     c.execute("ROLLBACK")
                     return 404, err("not_found", "not found")
                 # unknown_release check
@@ -390,8 +386,8 @@ class Store:
                 c.execute("INSERT INTO scans(deployment_id,day,packages_json) VALUES(?,?,?)", (deployment_id, day, json.dumps(pkgs)))
                 c.execute("INSERT OR REPLACE INTO deployment_state(deployment_id,packages_json,last_scan_day) VALUES(?,?,?)",
                           (deployment_id, json.dumps(pkgs), day))
-                # exposures recompute hook (systems should replace/extend)
-                self._recompute_exposures_conn(c)
+                # exposures recompute (open/close/reopen) at scan day
+                self._recompute_exposures_conn(c, event_day=day)
                 dep_out = self._deployment_view_conn(c, deployment_id)
                 resp = (200, {"deployment": dep_out})
                 self.store_idempotency(c, caller, key, path, body, resp[0], resp[1])
@@ -523,6 +519,15 @@ class Store:
             finally:
                 c.close()
 
+    def advisory_exists(self, advisory_id: str) -> bool:
+        with self.lock:
+            c = self._conn()
+            try:
+                row = c.execute("SELECT 1 FROM advisories WHERE advisory_id=?", (advisory_id,)).fetchone()
+                return row is not None
+            finally:
+                c.close()
+
 
     def _deployment_view_conn(self, cconn, deployment_id: str, as_of_day: Optional[int]=None):
         d = cconn.execute("SELECT * FROM deployments WHERE deployment_id=?", (deployment_id,)).fetchone()
@@ -538,45 +543,54 @@ class Store:
             "last_scan_day": last_scan_day,
         }
 
-    def _recompute_exposures_conn(self, cconn):
+    def _recompute_exposures_conn(self, cconn, event_day: int):
         """
-        Minimal recompute: ensure exposures exist for current deployment_state vs advisories.
-        Systems engineer should replace with full spec-accurate logic (open/close/reopen, fix_by from opened day, etc.).
-        This placeholder keeps interface usable.
+        Recompute open/closed exposures for all deployments/advisories.
+        Exposure opens when rule 2 starts to hold (scan or advisory publication) at event_day.
+        Closes when it stops holding at event_day. Reopen creates a NEW exposure record.
+        fix_by is set when exposure opens and never changes.
         """
-        # get highest day for no-op; real logic needed
         deps = cconn.execute("SELECT deployment_id FROM deployments").fetchall()
         advisories = cconn.execute("SELECT * FROM advisories").fetchall()
         for dep in deps:
             dep_id = dep["deployment_id"]
-            pkgs, last_scan_day = self._deployment_packages(cconn, dep_id)
+            pkgs, _last_scan_day = self._deployment_packages(cconn, dep_id)
             pkg_map = {p["package"]: p["version"] for p in pkgs}
             for adv in advisories:
                 ranges = json.loads(adv["ranges_json"])
                 pkg = adv["package"]
                 ver = pkg_map.get(pkg)
                 exposed = ver is not None and any(version_in_range(ver, r) for r in ranges)
-                # find open exposure
-                open_row = cconn.execute("SELECT * FROM exposures WHERE deployment_id=? AND advisory_id=? AND closed_day IS NULL", (dep_id, adv["advisory_id"])).fetchone()
+                open_row = cconn.execute(
+                    "SELECT * FROM exposures WHERE deployment_id=? AND advisory_id=? AND closed_day IS NULL ORDER BY opened_day DESC LIMIT 1",
+                    (dep_id, adv["advisory_id"])).fetchone()
                 if exposed:
                     if open_row:
-                        # if version changed but still exposed, spec says exposure is same? "An exposure is one deployment exposed to one advisory..." version field shows version deployment runs.
-                        # We'll update version only for same open exposure.
-                        cconn.execute("UPDATE exposures SET version=?, package=? WHERE deployment_id=? AND advisory_id=? AND opened_day=?",
-                                      (ver, pkg, dep_id, adv["advisory_id"], open_row["opened_day"]))
+                        # still open; update version to current deployment version
+                        cconn.execute(
+                            "UPDATE exposures SET version=?, package=? WHERE deployment_id=? AND advisory_id=? AND opened_day=? AND closed_day IS NULL",
+                            (ver, pkg, dep_id, adv["advisory_id"], open_row["opened_day"]))
                     else:
-                        opened_day = max(last_scan_day or 0, adv["published_day"])
+                        opened_day = event_day
                         fix_by = self._calc_fix_by(opened_day, adv["severity"])
-                        # avoid pk conflict
-                        exists = cconn.execute("SELECT 1 FROM exposures WHERE deployment_id=? AND advisory_id=? AND opened_day=?", (dep_id, adv["advisory_id"], opened_day)).fetchone()
-                        if not exists:
-                            cconn.execute("INSERT INTO exposures(deployment_id,advisory_id,package,version,opened_day,fix_by,closed_day) VALUES(?,?,?,?,?,?,NULL)",
-                                          (dep_id, adv["advisory_id"], pkg, ver, opened_day, fix_by))
+                        # avoid PK collision (same dep,adv,opened_day) - extremely unlikely but be safe
+                        exists = cconn.execute(
+                            "SELECT 1 FROM exposures WHERE deployment_id=? AND advisory_id=? AND opened_day=?",
+                            (dep_id, adv["advisory_id"], opened_day)).fetchone()
+                        if exists:
+                            # if already exists (closed same day?) update to open by bumping not possible; instead keep existing
+                            cconn.execute(
+                                "UPDATE exposures SET version=?, package=?, fix_by=?, closed_day=NULL WHERE deployment_id=? AND advisory_id=? AND opened_day=?",
+                                (ver, pkg, fix_by, dep_id, adv["advisory_id"], opened_day))
+                        else:
+                            cconn.execute(
+                                "INSERT INTO exposures(deployment_id,advisory_id,package,version,opened_day,fix_by,closed_day) VALUES(?,?,?,?,?,?,NULL)",
+                                (dep_id, adv["advisory_id"], pkg, ver, opened_day, fix_by))
                 else:
                     if open_row:
-                        close_day = max(last_scan_day or 0, adv["published_day"])
-                        cconn.execute("UPDATE exposures SET closed_day=? WHERE deployment_id=? AND advisory_id=? AND opened_day=?",
-                                      (close_day, dep_id, adv["advisory_id"], open_row["opened_day"]))
+                        cconn.execute(
+                            "UPDATE exposures SET closed_day=? WHERE deployment_id=? AND advisory_id=? AND opened_day=? AND closed_day IS NULL",
+                            (event_day, dep_id, adv["advisory_id"], open_row["opened_day"]))
 
     def _calc_fix_by(self, opened_day: int, severity: int) -> int:
         if severity >= 90:
@@ -588,3 +602,299 @@ class Store:
         else:
             delta = 180
         return opened_day + delta
+
+    # --- systems-owned endpoint implementations ---
+    def create_release(self, caller, key, path, body):
+        with self.lock:
+            c = self._conn()
+            try:
+                c.execute("BEGIN IMMEDIATE")
+                idem = self._lookup_idem_conn(c, caller, key, path, body)
+                if idem is not None:
+                    c.execute("ROLLBACK")
+                    return idem
+                day = body["day"]
+                highest = int(c.execute("SELECT v FROM meta WHERE k='highest_day'").fetchone()["v"])
+                if day < highest:
+                    resp = (409, err("stale_time", "stale time"))
+                    self.store_idempotency(c, caller, key, path, body, resp[0], resp[1]); c.execute("COMMIT"); return resp
+                row = c.execute("SELECT 1 FROM releases WHERE package=? AND version=?", (body["package"], body["version"])).fetchone()
+                if row:
+                    resp = (409, err("already_released", "already released"))
+                    self.store_idempotency(c, caller, key, path, body, resp[0], resp[1]); c.execute("COMMIT"); return resp
+                c.execute("INSERT INTO releases(package,version,day) VALUES(?,?,?)", (body["package"], body["version"], day))
+                resp = (201, {"release": {"package": body["package"], "version": body["version"], "day": day}})
+                self.store_idempotency(c, caller, key, path, body, resp[0], resp[1])
+                self._bump_day_on_success(c, day, 201)
+                c.execute("COMMIT")
+                return resp
+            except Exception:
+                c.execute("ROLLBACK"); raise
+            finally:
+                c.close()
+
+    def create_advisory(self, caller, key, path, body):
+        with self.lock:
+            c = self._conn()
+            try:
+                c.execute("BEGIN IMMEDIATE")
+                idem = self._lookup_idem_conn(c, caller, key, path, body)
+                if idem is not None:
+                    c.execute("ROLLBACK"); return idem
+                day = body["day"]
+                highest = int(c.execute("SELECT v FROM meta WHERE k='highest_day'").fetchone()["v"])
+                if day < highest:
+                    resp = (409, err("stale_time", "stale time"))
+                    self.store_idempotency(c, caller, key, path, body, resp[0], resp[1]); c.execute("COMMIT"); return resp
+                row = c.execute("SELECT 1 FROM advisories WHERE advisory_id=?", (body["advisory_id"],)).fetchone()
+                if row:
+                    resp = (409, err("already_exists", "already exists"))
+                    self.store_idempotency(c, caller, key, path, body, resp[0], resp[1]); c.execute("COMMIT"); return resp
+                c.execute("INSERT INTO advisories(advisory_id,package,ranges_json,severity,likelihood,published_day,exploited_day) VALUES(?,?,?,?,?,?,NULL)",
+                          (body["advisory_id"], body["package"], json.dumps(body["ranges"]), body["severity"], body["likelihood"], day))
+                # advisory publication can open exposures
+                self._recompute_exposures_conn(c, event_day=day)
+                adv = {"advisory_id": body["advisory_id"], "package": body["package"], "ranges": body["ranges"],
+                       "severity": body["severity"], "likelihood": body["likelihood"], "published_day": day, "exploited_day": None}
+                resp = (201, {"advisory": adv})
+                self.store_idempotency(c, caller, key, path, body, resp[0], resp[1])
+                self._bump_day_on_success(c, day, 201)
+                c.execute("COMMIT")
+                return resp
+            except Exception:
+                c.execute("ROLLBACK"); raise
+            finally:
+                c.close()
+
+    def mark_exploited(self, caller, key, path, advisory_id, body):
+        with self.lock:
+            c = self._conn()
+            try:
+                c.execute("BEGIN IMMEDIATE")
+                idem = self._lookup_idem_conn(c, caller, key, path, body)
+                if idem is not None:
+                    c.execute("ROLLBACK"); return idem
+                row = c.execute("SELECT * FROM advisories WHERE advisory_id=?", (advisory_id,)).fetchone()
+                if not row:
+                    resp = (404, err("not_found", "not found"))
+                    # not_found is a response; but idempotency key was provided and request is valid auth/path? spec says repeat recognised before stale_time; 404 is state needed? better not store as idempotent for path-not-found? but we must follow order: auth, ids in path, body, repeated key, stale_time, then state
+                    # so path id check happens before idempotency? We'll handle in route. Here treat as state.
+                    c.execute("ROLLBACK"); return resp
+                day = body["day"]
+                highest = int(c.execute("SELECT v FROM meta WHERE k='highest_day'").fetchone()["v"])
+                if day < highest:
+                    resp = (409, err("stale_time", "stale time"))
+                    self.store_idempotency(c, caller, key, path, body, resp[0], resp[1]); c.execute("COMMIT"); return resp
+                if row["exploited_day"] is not None:
+                    resp = (409, err("already_exploited", "already exploited"))
+                    self.store_idempotency(c, caller, key, path, body, resp[0], resp[1]); c.execute("COMMIT"); return resp
+                c.execute("UPDATE advisories SET exploited_day=? WHERE advisory_id=?", (day, advisory_id))
+                row2 = c.execute("SELECT * FROM advisories WHERE advisory_id=?", (advisory_id,)).fetchone()
+                adv = {"advisory_id": row2["advisory_id"], "package": row2["package"], "ranges": json.loads(row2["ranges_json"]),
+                       "severity": row2["severity"], "likelihood": row2["likelihood"], "published_day": row2["published_day"], "exploited_day": row2["exploited_day"]}
+                resp = (200, {"advisory": adv})
+                self.store_idempotency(c, caller, key, path, body, resp[0], resp[1])
+                self._bump_day_on_success(c, day, 200)
+                c.execute("COMMIT")
+                return resp
+            except Exception:
+                c.execute("ROLLBACK"); raise
+            finally:
+                c.close()
+
+    def get_advisory(self, caller, advisory_id):
+        with self.lock:
+            c = self._conn()
+            try:
+                row = c.execute("SELECT * FROM advisories WHERE advisory_id=?", (advisory_id,)).fetchone()
+                if not row:
+                    return 404, err("not_found", "not found")
+                adv = {"advisory_id": row["advisory_id"], "package": row["package"], "ranges": json.loads(row["ranges_json"]),
+                       "severity": row["severity"], "likelihood": row["likelihood"], "published_day": row["published_day"], "exploited_day": row["exploited_day"]}
+                return 200, {"advisory": adv}
+            finally:
+                c.close()
+
+    def post_tokens(self, caller, key, path, body):
+        with self.lock:
+            c = self._conn()
+            try:
+                c.execute("BEGIN IMMEDIATE")
+                idem = self._lookup_idem_conn(c, caller, key, path, body)
+                if idem is not None:
+                    c.execute("ROLLBACK"); return idem
+                day = body["day"]
+                highest = int(c.execute("SELECT v FROM meta WHERE k='highest_day'").fetchone()["v"])
+                if day < highest:
+                    resp = (409, err("stale_time", "stale time"))
+                    self.store_idempotency(c, caller, key, path, body, resp[0], resp[1]); c.execute("COMMIT"); return resp
+                # determine target
+                if "team_id" in body:
+                    target = ("team", body["team_id"])
+                elif "role" in body and body.get("role") in ("feed","scanner","ops"):
+                    target = ("role", body["role"])
+                else:
+                    resp = (422, err("validation_failed", "invalid token target"))
+                    self.store_idempotency(c, caller, key, path, body, resp[0], resp[1]); c.execute("COMMIT"); return resp
+                if target[0] == "team":
+                    team_id = target[1]
+                    t = c.execute("SELECT 1 FROM teams WHERE team_id=?", (team_id,)).fetchone()
+                    if not t:
+                        resp = (404, err("not_found", "unknown team"))
+                        self.store_idempotency(c, caller, key, path, body, resp[0], resp[1]); c.execute("COMMIT"); return resp
+                # seed seen_tokens with current
+                for row in c.execute("SELECT token FROM teams").fetchall():
+                    c.execute("INSERT OR IGNORE INTO seen_tokens(token) VALUES(?)", (row["token"],))
+                for row in c.execute("SELECT token FROM tokens").fetchall():
+                    c.execute("INSERT OR IGNORE INTO seen_tokens(token) VALUES(?)", (row["token"],))
+                seen = c.execute("SELECT 1 FROM seen_tokens WHERE token=?", (body["token"],)).fetchone()
+                if seen:
+                    resp = (409, err("token_taken", "token taken"))
+                    self.store_idempotency(c, caller, key, path, body, resp[0], resp[1]); c.execute("COMMIT"); return resp
+                if target[0] == "team":
+                    team_id = target[1]
+                    c.execute("UPDATE teams SET token=? WHERE team_id=?", (body["token"], team_id))
+                    resp = (200, {"token": {"team_id": target[1], "day": day}})
+                else:
+                    role = target[1]
+                    c.execute("UPDATE tokens SET token=? WHERE role=?", (body["token"], role))
+                    resp = (200, {"token": {"role": target[1], "day": day}})
+                c.execute("INSERT INTO seen_tokens(token) VALUES(?)", (body["token"],))
+                self.store_idempotency(c, caller, key, path, body, resp[0], resp[1])
+                self._bump_day_on_success(c, day, 200)
+                c.execute("COMMIT")
+                return resp
+            except Exception:
+                c.execute("ROLLBACK"); raise
+            finally:
+                c.close()
+
+    def create_plan(self, caller, key, path, body):
+        with self.lock:
+            c = self._conn()
+            try:
+                c.execute("BEGIN IMMEDIATE")
+                idem = self._lookup_idem_conn(c, caller, key, path, body)
+                if idem is not None:
+                    c.execute("ROLLBACK"); return idem
+                day = body["day"]
+                slots = body["slots"]
+                highest = int(c.execute("SELECT v FROM meta WHERE k='highest_day'").fetchone()["v"])
+                if day < highest:
+                    resp = (409, err("stale_time", "stale time"))
+                    self.store_idempotency(c, caller, key, path, body, resp[0], resp[1]); c.execute("COMMIT"); return resp
+                exists = c.execute("SELECT 1 FROM plans WHERE day=?", (day,)).fetchone()
+                if exists:
+                    resp = (409, err("already_planned", "already planned"))
+                    self.store_idempotency(c, caller, key, path, body, resp[0], resp[1]); c.execute("COMMIT"); return resp
+                upgrades = self._build_plan_conn(c, day, slots)
+                plan = {"day": day, "slots": slots, "upgrades": upgrades}
+                c.execute("INSERT INTO plans(day,slots,upgrades_json) VALUES(?,?,?)", (day, slots, json.dumps(upgrades)))
+                resp = (201, {"plan": plan})
+                self.store_idempotency(c, caller, key, path, body, resp[0], resp[1])
+                self._bump_day_on_success(c, day, 201)
+                c.execute("COMMIT")
+                return resp
+            except Exception:
+                c.execute("ROLLBACK"); raise
+            finally:
+                c.close()
+
+    def _build_plan_conn(self, cconn, day: int, slots: int):
+        # Implement §14 policy.
+        # gather open exposures on deployments whose windows include plan day
+        # need effective criticality/windows as of day
+        rows = cconn.execute("""
+            SELECT e.*, a.severity, a.likelihood, a.exploited_day, a.ranges_json, a.published_day
+            FROM exposures e
+            JOIN advisories a ON a.advisory_id=e.advisory_id
+            WHERE e.closed_day IS NULL
+        """).fetchall()
+        candidates = []
+        for r in rows:
+            dep = self._effective_deployment(cconn, r["deployment_id"], day)
+            if dep is None:
+                continue
+            windows = dep["windows"]
+            if (day % 7) not in set(windows):
+                continue
+            # check deployment actually runs this package at this version (it should)
+            pkgs, _ = self._deployment_packages(cconn, r["deployment_id"])
+            pkg_map = {p["package"]: p["version"] for p in pkgs}
+            current = pkg_map.get(r["package"])
+            if current is None:
+                continue
+            # some released version newer than current would close this exposure?
+            rels = cconn.execute("SELECT version FROM releases WHERE package=? ORDER BY version", (r["package"],)).fetchall()
+            versions = [x["version"] for x in rels]
+            newer = [v for v in versions if cmp_version(v, current) > 0]
+            ranges = json.loads(r["ranges_json"])
+            closes = [v for v in newer if not any(version_in_range(v, rg) for rg in ranges)]
+            if not closes:
+                continue
+            # weight on day
+            crit = dep["criticality"]
+            sev = r["severity"]
+            exploited_mult = 10 if (r["exploited_day"] is not None and r["exploited_day"] <= day) else 1
+            overdue_mult = 5 if day > r["fix_by"] else 1
+            weight = crit * sev * exploited_mult * overdue_mult
+            candidates.append({
+                "weight": weight,
+                "deployment_id": r["deployment_id"],
+                "advisory_id": r["advisory_id"],
+                "package": r["package"],
+                "current": current,
+                "ranges": ranges,
+                "closes": closes,
+            })
+        candidates.sort(key=lambda x: (-x["weight"], x["deployment_id"], x["advisory_id"]))
+        upgrades = []
+        used_dep_pkg = set()
+        for cand in candidates:
+            if len(upgrades) >= slots:
+                break
+            k = (cand["deployment_id"], cand["package"])
+            if k in used_dep_pkg:
+                continue
+            # oldest released version newer than the one the deployment runs that lies outside every range of that advisory
+            # "oldest released version newer than..." among closes
+            closes = cand["closes"]
+            closes_sorted = sorted(closes, key=lambda v: parse_version(v))
+            target = closes_sorted[0]
+            upgrades.append({"deployment_id": cand["deployment_id"], "package": cand["package"], "version": target})
+            used_dep_pkg.add(k)
+        return upgrades
+
+    def get_summary(self, caller):
+        with self.lock:
+            c = self._conn()
+            try:
+                highest = int(c.execute("SELECT v FROM meta WHERE k='highest_day'").fetchone()["v"])
+                rows = c.execute("""
+                    SELECT e.*, a.severity, a.exploited_day
+                    FROM exposures e JOIN advisories a ON a.advisory_id=e.advisory_id
+                    WHERE e.closed_day IS NULL
+                """).fetchall()
+                open_exposures = 0
+                overdue = 0
+                exploited_open = 0
+                risk = 0
+                for r in rows:
+                    dep = self._effective_deployment(c, r["deployment_id"], highest)
+                    crit = dep["criticality"] if dep else 0
+                    sev = r["severity"]
+                    exploited = r["exploited_day"] is not None
+                    is_overdue = highest > r["fix_by"]
+                    exploited_mult = 10 if (exploited and r["exploited_day"] <= highest) else 1
+                    overdue_mult = 5 if is_overdue else 1
+                    weight = crit * sev * exploited_mult * overdue_mult
+                    open_exposures += 1
+                    if is_overdue:
+                        overdue += 1
+                    if exploited:
+                        exploited_open += 1
+                    risk += weight
+                return 200, {"day": highest, "open_exposures": open_exposures, "overdue": overdue, "exploited_open": exploited_open, "risk": risk}
+            finally:
+                c.close()
+
